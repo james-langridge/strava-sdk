@@ -19,19 +19,36 @@ import type {
   ApiCallInfo,
   RateLimitInfo,
 } from "../types";
-import { createRateLimiter, classifyError, parseRateLimitHeaders, StravaApiError, RateLimitError } from "../utils";
+import {
+  createRateLimiter,
+  classifyError,
+  parseRateLimitHeaders,
+  StravaApiError,
+  RateLimitError,
+} from "../utils";
 
 const STRAVA_API_BASE = "https://www.strava.com/api/v3";
 const STRAVA_TOKEN_URL = "https://www.strava.com/oauth/token";
 const TOKEN_REFRESH_BUFFER = 5 * 60 * 1000; // 5 minutes
 const DEFAULT_TIMEOUT = 30 * 1000; // 30 seconds
 
+// Strava can renew the tokens and answer late. A client that stops listening
+// too early loses the new refresh token, and Strava no longer accepts the old
+// one. The option httpClient.timeout therefore does not shorten this limit.
+const TOKEN_TIMEOUT = 2 * 60 * 1000; // 2 minutes
+
+// An answer with an error can be a whole HTML page.
+const MAX_ERROR_TEXT_LENGTH = 500;
+
 export interface StravaApiConfig {
   readonly clientId: string;
   readonly clientSecret: string;
   readonly rateLimiting?: RateLimitConfig;
   readonly retry?: RetryConfig;
-  /** How long one request can take, in ms. The default is 30 seconds. */
+  /**
+   * How long one request can take, in ms. The default is 30 seconds. A token
+   * refresh always has 2 minutes.
+   */
   readonly timeout?: number;
   readonly logger?: Logger;
   readonly onApiCall?: (info: ApiCallInfo) => void | Promise<void>;
@@ -42,10 +59,15 @@ export class StravaApi {
   private readonly config: StravaApiConfig;
   private readonly limiter: Bottleneck;
   private readonly logger?: Logger;
+  private readonly timeout: number;
 
   constructor(config: StravaApiConfig) {
     this.config = config;
     this.logger = config.logger;
+    this.timeout = config.timeout ?? DEFAULT_TIMEOUT;
+    if (!Number.isInteger(this.timeout) || this.timeout <= 0) {
+      throw new Error("timeout must be a positive whole number of ms");
+    }
     this.limiter = createRateLimiter(config.rateLimiting);
 
     this.limiter.on("error", (error) => {
@@ -62,8 +84,11 @@ export class StravaApi {
    * promise rejects with a "TimeoutError". The time in the rate limiter queue
    * does not count.
    */
-  private request(url: string, options: RequestInit): Promise<Response> {
-    const timeout = this.config.timeout ?? DEFAULT_TIMEOUT;
+  private request(
+    url: string,
+    options: RequestInit,
+    timeout: number = this.timeout,
+  ): Promise<Response> {
     const signal = AbortSignal.timeout(timeout);
     return fetch(url, { ...options, signal });
   }
@@ -135,7 +160,8 @@ export class StravaApi {
       if (params?.before) queryParams.set("before", params.before.toString());
       if (params?.after) queryParams.set("after", params.after.toString());
       if (params?.page) queryParams.set("page", params.page.toString());
-      if (params?.per_page) queryParams.set("per_page", params.per_page.toString());
+      if (params?.per_page)
+        queryParams.set("per_page", params.per_page.toString());
 
       const url = `${STRAVA_API_BASE}/athlete/activities${queryParams.toString() ? `?${queryParams.toString()}` : ""}`;
 
@@ -151,14 +177,12 @@ export class StravaApi {
         });
 
         const duration = Date.now() - startTime;
-        await this.recordApiCall(
-          `GET /athlete/activities`,
-          duration,
-          response,
-        );
+        await this.recordApiCall(`GET /athlete/activities`, duration, response);
 
         if (!response.ok) {
-          await this.handleApiError(response, "listAthleteActivities", { params });
+          await this.handleApiError(response, "listAthleteActivities", {
+            params,
+          });
         }
 
         const activities = (await response.json()) as StravaActivity[];
@@ -362,21 +386,25 @@ export class StravaApi {
     this.logger?.debug("Refreshing access token");
 
     try {
-      const response = await this.request(STRAVA_TOKEN_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
+      const response = await this.request(
+        STRAVA_TOKEN_URL,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            client_id: this.config.clientId,
+            client_secret: this.config.clientSecret,
+            refresh_token: refreshToken,
+            grant_type: "refresh_token",
+          }),
         },
-        body: JSON.stringify({
-          client_id: this.config.clientId,
-          client_secret: this.config.clientSecret,
-          refresh_token: refreshToken,
-          grant_type: "refresh_token",
-        }),
-      });
+        TOKEN_TIMEOUT,
+      );
 
       if (!response.ok) {
-        const errorText = await response.text();
+        const errorText = await this.readErrorText(response);
         const error = classifyError(
           {
             message: `Token refresh failed (${response.status}): ${errorText}`,
@@ -429,6 +457,11 @@ export class StravaApi {
     };
   }
 
+  private async readErrorText(response: Response): Promise<string> {
+    const text = await response.text();
+    return text.slice(0, MAX_ERROR_TEXT_LENGTH);
+  }
+
   /**
    * Record API call for monitoring
    */
@@ -460,7 +493,7 @@ export class StravaApi {
     operation: string,
     context: Record<string, any>,
   ): Promise<never> {
-    const errorText = await response.text();
+    const errorText = await this.readErrorText(response);
     const error = classifyError(
       { message: errorText, statusCode: response.status },
       `${operation}`,

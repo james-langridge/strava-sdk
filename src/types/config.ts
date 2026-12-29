@@ -54,7 +54,8 @@ export interface Logger {
 export interface HttpClientConfig {
   /**
    * How long one request to the Strava API can take, in ms. The default is
-   * 30 seconds.
+   * 30 seconds. A token refresh always has 2 minutes, because a refresh that
+   * ends too early can lose the new refresh token.
    */
   readonly timeout?: number;
   readonly headers?: Record<string, string>;

@@ -339,6 +339,17 @@ describe("StravaApi Integration", () => {
       });
     });
 
+    it("cuts a long error page", async () => {
+      vi.mocked(global.fetch).mockResolvedValueOnce(
+        new Response("x".repeat(9000), { status: 502 }),
+      );
+
+      const error = await api.getActivity("1", "token").catch((e) => e);
+
+      expect(error.message.length).toBe(500);
+      expect(error.statusCode).toBe(502);
+    });
+
     it("keeps the status of a refused token refresh", async () => {
       vi.mocked(global.fetch).mockResolvedValueOnce(
         new Response("invalid refresh token", { status: 400 }),
@@ -370,11 +381,16 @@ describe("StravaApi Integration", () => {
 
     it.each([
       ["getActivity", (a: StravaApi) => a.getActivity("1", "token")],
-      ["listAthleteActivities", (a: StravaApi) => a.listAthleteActivities("token")],
+      [
+        "listAthleteActivities",
+        (a: StravaApi) => a.listAthleteActivities("token"),
+      ],
       ["updateActivity", (a: StravaApi) => a.updateActivity("1", "token", {})],
       ["getAthleteStats", (a: StravaApi) => a.getAthleteStats("1", "token")],
-      ["getActivityStreams", (a: StravaApi) => a.getActivityStreams("1", "token")],
-      ["refreshAccessToken", (a: StravaApi) => a.refreshAccessToken("token")],
+      [
+        "getActivityStreams",
+        (a: StravaApi) => a.getActivityStreams("1", "token"),
+      ],
     ])("ends %s if Strava does not answer", async (_name, call) => {
       vi.mocked(global.fetch).mockImplementation(fetchWithoutAnswer);
       const impatientApi = new StravaApi({
@@ -387,5 +403,48 @@ describe("StravaApi Integration", () => {
         name: "TimeoutError",
       });
     });
+
+    it("sends the next request after one that got no answer", async () => {
+      vi.mocked(global.fetch)
+        .mockImplementationOnce(fetchWithoutAnswer)
+        .mockResolvedValueOnce(Response.json({ id: 2 }));
+      const impatientApi = new StravaApi({
+        clientId: "test-client-id",
+        clientSecret: "test-secret",
+        timeout: 20,
+        rateLimiting: { minTime: 0 },
+      });
+
+      const first = impatientApi.getActivity("1", "token");
+      const second = impatientApi.getActivity("2", "token");
+
+      await expect(first).rejects.toMatchObject({ name: "TimeoutError" });
+      await expect(second).resolves.toEqual({ id: 2 });
+    });
+
+    it("gives a token refresh 2 minutes, also with a short timeout", async () => {
+      vi.mocked(global.fetch).mockResolvedValueOnce(Response.json({}));
+      const timeout = vi.spyOn(AbortSignal, "timeout");
+      const impatientApi = new StravaApi({
+        clientId: "test-client-id",
+        clientSecret: "test-secret",
+        timeout: 20,
+      });
+
+      await impatientApi.refreshAccessToken("token");
+
+      expect(timeout.mock.calls).toEqual([[120000]]);
+      timeout.mockRestore();
+    });
+
+    it.each([0, -1, 1.5, Infinity, NaN])(
+      "refuses the timeout %d",
+      (timeout) => {
+        const createApi = () =>
+          new StravaApi({ clientId: "id", clientSecret: "secret", timeout });
+
+        expect(createApi).toThrow("timeout must be a positive whole number");
+      },
+    );
   });
 });
