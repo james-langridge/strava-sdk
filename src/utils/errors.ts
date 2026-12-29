@@ -43,8 +43,10 @@ export class RateLimitError extends StravaApiError {
 
     // Calculate retry time based on which limit was hit
     if (rateLimitUsage) {
-      const shortTermExceeded = rateLimitUsage.shortTermUsed >= rateLimitUsage.shortTermLimit;
-      const dailyExceeded = rateLimitUsage.dailyUsed >= rateLimitUsage.dailyLimit;
+      const shortTermExceeded =
+        rateLimitUsage.shortTermUsed >= rateLimitUsage.shortTermLimit;
+      const dailyExceeded =
+        rateLimitUsage.dailyUsed >= rateLimitUsage.dailyLimit;
 
       if (dailyExceeded) {
         // If daily limit exceeded, wait longer
@@ -124,40 +126,80 @@ function getStatusCode(error: unknown): number | undefined {
 }
 
 /**
- * Extract structured error code from message
+ * Extract structured error code. The status code decides if there is one. The
+ * text of an answer can contain any words, for example "forbidden" in an answer
+ * with the status 429.
  */
 function extractErrorCode(message: string, statusCode?: number): string {
+  if (statusCode !== undefined) {
+    return extractErrorCodeFromStatus(message, statusCode);
+  }
+  return extractErrorCodeFromMessage(message);
+}
+
+function extractErrorCodeFromStatus(
+  message: string,
+  statusCode: number,
+): string {
+  switch (statusCode) {
+    case 400:
+      return extractTokenErrorCode(message) ?? "UNKNOWN_ERROR";
+    case 401:
+      return "UNAUTHORIZED";
+    case 403:
+      return "FORBIDDEN";
+    case 404:
+      return "NOT_FOUND";
+    case 429:
+      return "RATE_LIMITED";
+    case 500:
+      return "SERVER_ERROR";
+    case 503:
+      return "SERVICE_UNAVAILABLE";
+    case 504:
+      return "TIMEOUT";
+    default:
+      return "UNKNOWN_ERROR";
+  }
+}
+
+function extractErrorCodeFromMessage(message: string): string {
   const messageLower = message.toLowerCase();
 
-  if (statusCode === 401 || messageLower.includes("unauthorized")) {
+  if (messageLower.includes("unauthorized")) {
     return "UNAUTHORIZED";
   }
-  if (statusCode === 403 || messageLower.includes("forbidden")) {
+  if (messageLower.includes("forbidden")) {
     return "FORBIDDEN";
   }
-  if (statusCode === 404 || messageLower.includes("not found")) {
+  if (messageLower.includes("not found")) {
     return "NOT_FOUND";
   }
-  if (statusCode === 429 || messageLower.includes("rate limit")) {
+  if (messageLower.includes("rate limit")) {
     return "RATE_LIMITED";
   }
-  if (statusCode === 500 || messageLower.includes("server error")) {
+  if (messageLower.includes("server error")) {
     return "SERVER_ERROR";
   }
-  if (statusCode === 503 || messageLower.includes("unavailable")) {
+  if (messageLower.includes("unavailable")) {
     return "SERVICE_UNAVAILABLE";
   }
-  if (statusCode === 504 || messageLower.includes("timeout")) {
+  if (messageLower.includes("timeout")) {
     return "TIMEOUT";
   }
+  return extractTokenErrorCode(message) ?? "UNKNOWN_ERROR";
+}
+
+function extractTokenErrorCode(message: string): string | undefined {
+  const messageLower = message.toLowerCase();
+
   if (messageLower.includes("token") && messageLower.includes("expired")) {
     return "TOKEN_EXPIRED";
   }
   if (messageLower.includes("token") && messageLower.includes("invalid")) {
     return "TOKEN_INVALID";
   }
-
-  return "UNKNOWN_ERROR";
+  return undefined;
 }
 
 /**

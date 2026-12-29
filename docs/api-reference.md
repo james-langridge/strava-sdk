@@ -432,7 +432,9 @@ interface RateLimitConfig {
 }
 
 interface HttpClientConfig {
-  timeout?: number;            // Time limit for one API request in ms (default: 30000)
+  timeout?: number;            // Time limit for one client.api request in ms (default: 30000).
+                               // A token refresh always has 2 minutes. client.oauth and
+                               // client.webhooks have no time limit.
 }
 
 interface RetryConfig {
@@ -524,8 +526,14 @@ function classifyError(
 - `FORBIDDEN` - Insufficient permissions
 - `NOT_FOUND` - Resource not found
 - `RATE_LIMITED` - Rate limit exceeded
-- `NETWORK_ERROR` - Network failure
-- `UNKNOWN` - Unknown error
+- `SERVER_ERROR` - Status 500
+- `SERVICE_UNAVAILABLE` - Status 503
+- `TIMEOUT` - Status 504, or an error without a status whose message contains "timeout"
+- `TOKEN_EXPIRED` - Strava says that a token expired
+- `TOKEN_INVALID` - Strava says that a token is invalid
+- `UNKNOWN_ERROR` - Any other error
+
+The status code decides the error code if there is one. A request that reaches its time limit rejects with a `TimeoutError`, not with a `StravaApiError`. Strava can still have applied an update that reached the limit.
 
 ### `validateOAuthConfig(config)`
 

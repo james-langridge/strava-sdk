@@ -59,6 +59,28 @@ describe("classifyError", () => {
     expect(error.isRetryable).toBe(false);
   });
 
+  it.each([
+    [429, "Forbidden: too many requests", "RATE_LIMITED", true],
+    [403, "unauthorized", "FORBIDDEN", false],
+    [400, "timeout must be a number", "UNKNOWN_ERROR", false],
+    [400, "The rate limit field is unavailable", "UNKNOWN_ERROR", false],
+    [400, "refresh token is invalid", "TOKEN_INVALID", false],
+    [503, "upstream not found", "SERVICE_UNAVAILABLE", true],
+    [502, "Forbidden", "UNKNOWN_ERROR", true],
+  ])(
+    "classifies %i by its status and not by the words %j",
+    (statusCode, message, errorCode, isRetryable) => {
+      const result = classifyError({ statusCode, message });
+
+      expect(result).toMatchObject({
+        statusCode,
+        message,
+        errorCode,
+        isRetryable,
+      });
+    },
+  );
+
   it("handles Error objects", () => {
     const error = classifyError(new Error("Token expired"));
 
