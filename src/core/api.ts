@@ -26,16 +26,16 @@ import {
   StravaApiError,
   RateLimitError,
 } from "../utils";
+import {
+  DEFAULT_TIMEOUT,
+  TOKEN_TIMEOUT,
+  assertValidTimeout,
+  fetchWithTimeout,
+} from "../utils/request";
 
 const STRAVA_API_BASE = "https://www.strava.com/api/v3";
 const STRAVA_TOKEN_URL = "https://www.strava.com/oauth/token";
 const TOKEN_REFRESH_BUFFER = 5 * 60 * 1000; // 5 minutes
-const DEFAULT_TIMEOUT = 30 * 1000; // 30 seconds
-
-// Strava can renew the tokens and answer late. A client that stops listening
-// too early loses the new refresh token, and Strava no longer accepts the old
-// one. The option httpClient.timeout therefore does not shorten this limit.
-const TOKEN_TIMEOUT = 2 * 60 * 1000; // 2 minutes
 
 // An answer with an error can be a whole HTML page.
 const MAX_ERROR_TEXT_LENGTH = 500;
@@ -65,9 +65,7 @@ export class StravaApi {
     this.config = config;
     this.logger = config.logger;
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;
-    if (!Number.isInteger(this.timeout) || this.timeout <= 0) {
-      throw new Error("timeout must be a positive whole number of ms");
-    }
+    assertValidTimeout(this.timeout);
     this.limiter = createRateLimiter(config.rateLimiting);
 
     this.limiter.on("error", (error) => {
@@ -77,20 +75,6 @@ export class StravaApi {
     this.limiter.on("depleted", () => {
       this.logger?.warn("Rate limit reservoir depleted - queueing requests");
     });
-  }
-
-  /**
-   * Sends one request. If Strava does not answer within the time limit, the
-   * promise rejects with a "TimeoutError". The time in the rate limiter queue
-   * does not count.
-   */
-  private request(
-    url: string,
-    options: RequestInit,
-    timeout: number = this.timeout,
-  ): Promise<Response> {
-    const signal = AbortSignal.timeout(timeout);
-    return fetch(url, { ...options, signal });
   }
 
   /**
@@ -105,7 +89,7 @@ export class StravaApi {
       const startTime = Date.now();
 
       try {
-        const response = await this.request(
+        const response = await fetchWithTimeout(
           `${STRAVA_API_BASE}/activities/${activityId}`,
           {
             headers: {
@@ -113,14 +97,11 @@ export class StravaApi {
               "Content-Type": "application/json",
             },
           },
+          this.timeout,
         );
 
         const duration = Date.now() - startTime;
-        await this.recordApiCall(
-          `GET /activities/${activityId}`,
-          duration,
-          response,
-        );
+        this.recordApiCall(`GET /activities/${activityId}`, duration, response);
 
         if (!response.ok) {
           await this.handleApiError(response, "getActivity", { activityId });
@@ -131,11 +112,9 @@ export class StravaApi {
 
         return activity;
       } catch (error) {
-        const duration = Date.now() - startTime;
-        await this.recordApiCall(
+        this.recordRequestWithoutAnswer(
           `GET /activities/${activityId}`,
-          duration,
-          undefined,
+          startTime,
           error,
         );
         throw error;
@@ -169,15 +148,19 @@ export class StravaApi {
       const startTime = Date.now();
 
       try {
-        const response = await this.request(url, {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            "Content-Type": "application/json",
+        const response = await fetchWithTimeout(
+          url,
+          {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json",
+            },
           },
-        });
+          this.timeout,
+        );
 
         const duration = Date.now() - startTime;
-        await this.recordApiCall(`GET /athlete/activities`, duration, response);
+        this.recordApiCall(`GET /athlete/activities`, duration, response);
 
         if (!response.ok) {
           await this.handleApiError(response, "listAthleteActivities", {
@@ -192,11 +175,9 @@ export class StravaApi {
 
         return activities;
       } catch (error) {
-        const duration = Date.now() - startTime;
-        await this.recordApiCall(
+        this.recordRequestWithoutAnswer(
           `GET /athlete/activities`,
-          duration,
-          undefined,
+          startTime,
           error,
         );
         throw error;
@@ -216,7 +197,7 @@ export class StravaApi {
       const startTime = Date.now();
 
       try {
-        const response = await this.request(
+        const response = await fetchWithTimeout(
           `${STRAVA_API_BASE}/athletes/${athleteId}/stats`,
           {
             headers: {
@@ -224,10 +205,11 @@ export class StravaApi {
               "Content-Type": "application/json",
             },
           },
+          this.timeout,
         );
 
         const duration = Date.now() - startTime;
-        await this.recordApiCall(
+        this.recordApiCall(
           `GET /athletes/${athleteId}/stats`,
           duration,
           response,
@@ -244,11 +226,9 @@ export class StravaApi {
 
         return stats;
       } catch (error) {
-        const duration = Date.now() - startTime;
-        await this.recordApiCall(
+        this.recordRequestWithoutAnswer(
           `GET /athletes/${athleteId}/stats`,
-          duration,
-          undefined,
+          startTime,
           error,
         );
         throw error;
@@ -277,7 +257,7 @@ export class StravaApi {
           key_by_type: "true",
         });
 
-        const response = await this.request(
+        const response = await fetchWithTimeout(
           `${STRAVA_API_BASE}/activities/${activityId}/streams?${params}`,
           {
             headers: {
@@ -285,10 +265,11 @@ export class StravaApi {
               "Content-Type": "application/json",
             },
           },
+          this.timeout,
         );
 
         const duration = Date.now() - startTime;
-        await this.recordApiCall(
+        this.recordApiCall(
           `GET /activities/${activityId}/streams`,
           duration,
           response,
@@ -312,11 +293,9 @@ export class StravaApi {
 
         return streams;
       } catch (error) {
-        const duration = Date.now() - startTime;
-        await this.recordApiCall(
+        this.recordRequestWithoutAnswer(
           `GET /activities/${activityId}/streams`,
-          duration,
-          undefined,
+          startTime,
           error,
         );
         throw error;
@@ -337,7 +316,7 @@ export class StravaApi {
       const startTime = Date.now();
 
       try {
-        const response = await this.request(
+        const response = await fetchWithTimeout(
           `${STRAVA_API_BASE}/activities/${activityId}`,
           {
             method: "PUT",
@@ -347,14 +326,11 @@ export class StravaApi {
             },
             body: JSON.stringify(updateData),
           },
+          this.timeout,
         );
 
         const duration = Date.now() - startTime;
-        await this.recordApiCall(
-          `PUT /activities/${activityId}`,
-          duration,
-          response,
-        );
+        this.recordApiCall(`PUT /activities/${activityId}`, duration, response);
 
         if (!response.ok) {
           await this.handleApiError(response, "updateActivity", { activityId });
@@ -365,11 +341,9 @@ export class StravaApi {
 
         return activity;
       } catch (error) {
-        const duration = Date.now() - startTime;
-        await this.recordApiCall(
+        this.recordRequestWithoutAnswer(
           `PUT /activities/${activityId}`,
-          duration,
-          undefined,
+          startTime,
           error,
         );
         throw error;
@@ -386,7 +360,7 @@ export class StravaApi {
     this.logger?.debug("Refreshing access token");
 
     try {
-      const response = await this.request(
+      const response = await fetchWithTimeout(
         STRAVA_TOKEN_URL,
         {
           method: "POST",
@@ -416,6 +390,15 @@ export class StravaApi {
       }
 
       const tokenData = (await response.json()) as TokenRefreshResponse;
+      const isComplete =
+        tokenData?.access_token &&
+        tokenData.refresh_token &&
+        tokenData.expires_at;
+
+      if (!isComplete) {
+        throw new Error("Token refresh answer has no tokens");
+      }
+
       this.logger?.info("Access token refreshed successfully");
 
       return tokenData;
@@ -458,21 +441,39 @@ export class StravaApi {
   }
 
   private async readErrorText(response: Response): Promise<string> {
-    const text = await response.text();
-    return text.slice(0, MAX_ERROR_TEXT_LENGTH);
+    try {
+      const text = await response.text();
+      return text.slice(0, MAX_ERROR_TEXT_LENGTH);
+    } catch {
+      // The status is known, also if the connection breaks in the text.
+      return "";
+    }
+  }
+
+  /**
+   * Runs a callback of the user. The SDK does not wait for it, and a failure
+   * goes to the log only. A slow or faulty callback therefore cannot change the
+   * result of a request or block the queue.
+   */
+  private async runCallback(
+    callback: () => void | Promise<void> | undefined,
+  ): Promise<void> {
+    try {
+      await callback();
+    } catch (error) {
+      this.logger?.error("A monitoring callback failed", { error });
+    }
   }
 
   /**
    * Record API call for monitoring
    */
-  private async recordApiCall(
+  private recordApiCall(
     endpoint: string,
     duration: number,
     response?: Response,
     error?: unknown,
-  ): Promise<void> {
-    if (!this.config.onApiCall) return;
-
+  ): void {
     const info: ApiCallInfo = {
       service: "strava",
       endpoint,
@@ -482,7 +483,23 @@ export class StravaApi {
       error: error instanceof Error ? error.message : undefined,
     };
 
-    await this.config.onApiCall(info);
+    void this.runCallback(() => this.config.onApiCall?.(info));
+  }
+
+  /**
+   * Record a request that failed without a complete answer. A StravaApiError
+   * comes from an answer, and the SDK recorded that answer already.
+   */
+  private recordRequestWithoutAnswer(
+    endpoint: string,
+    startTime: number,
+    error: unknown,
+  ): void {
+    if (error instanceof StravaApiError) {
+      return;
+    }
+    const duration = Date.now() - startTime;
+    this.recordApiCall(endpoint, duration, undefined, error);
   }
 
   /**
@@ -503,14 +520,15 @@ export class StravaApi {
     const rateLimitUsage = parseRateLimitHeaders(response.headers);
 
     // Log rate limit info if available
-    if (rateLimitUsage && this.config.onRateLimit) {
-      await this.config.onRateLimit({
+    if (rateLimitUsage) {
+      const info: RateLimitInfo = {
         limit15Min: rateLimitUsage.shortTermLimit,
         used15Min: rateLimitUsage.shortTermUsed,
         limitDaily: rateLimitUsage.dailyLimit,
         usedDaily: rateLimitUsage.dailyUsed,
         endpoint: operation,
-      });
+      };
+      void this.runCallback(() => this.config.onRateLimit?.(info));
     }
 
     this.logger?.error(`${operation} failed`, {

@@ -14,6 +14,7 @@ import type {
   Logger,
 } from "../types";
 import { isHttpsUrl } from "../utils";
+import { DEFAULT_TIMEOUT, fetchWithTimeout } from "../utils/request";
 
 export interface WebhookManagerConfig {
   readonly clientId: string;
@@ -55,12 +56,16 @@ export class StravaWebhooks {
       url.searchParams.set("client_id", this.config.clientId);
       url.searchParams.set("client_secret", this.config.clientSecret);
 
-      const response = await fetch(url.toString(), {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
+      const response = await fetchWithTimeout(
+        url.toString(),
+        {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+          },
         },
-      });
+        DEFAULT_TIMEOUT,
+      );
 
       if (!response.ok) {
         const errorText = await response.text();
@@ -116,13 +121,17 @@ export class StravaWebhooks {
         verify_token: this.config.verifyToken,
       });
 
-      const response = await fetch(STRAVA_WEBHOOK_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
+      const response = await fetchWithTimeout(
+        STRAVA_WEBHOOK_URL,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          body: formData.toString(),
         },
-        body: formData.toString(),
-      });
+        DEFAULT_TIMEOUT,
+      );
 
       if (!response.ok) {
         const errorText = await response.text();
@@ -158,9 +167,13 @@ export class StravaWebhooks {
         client_secret: this.config.clientSecret,
       });
 
-      const response = await fetch(`${url}?${params}`, {
-        method: "DELETE",
-      });
+      const response = await fetchWithTimeout(
+        `${url}?${params}`,
+        {
+          method: "DELETE",
+        },
+        DEFAULT_TIMEOUT,
+      );
 
       if (response.status === 204) {
         this.logger?.info("Webhook subscription deleted successfully", {
