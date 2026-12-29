@@ -423,7 +423,13 @@ describe("StravaApi Integration", () => {
     });
 
     it("gives a token refresh 2 minutes, also with a short timeout", async () => {
-      vi.mocked(global.fetch).mockResolvedValueOnce(Response.json({}));
+      vi.mocked(global.fetch).mockResolvedValueOnce(
+        Response.json({
+          access_token: "new",
+          refresh_token: "new-refresh",
+          expires_at: 1,
+        }),
+      );
       const timeout = vi.spyOn(AbortSignal, "timeout");
       const impatientApi = new StravaApi({
         clientId: "test-client-id",
@@ -437,7 +443,7 @@ describe("StravaApi Integration", () => {
       timeout.mockRestore();
     });
 
-    it.each([0, -1, 1.5, Infinity, NaN])(
+    it.each([0, -1, 1.5, Infinity, NaN, 2 ** 31])(
       "refuses the timeout %d",
       (timeout) => {
         const createApi = () =>

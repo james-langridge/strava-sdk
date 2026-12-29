@@ -433,8 +433,8 @@ interface RateLimitConfig {
 
 interface HttpClientConfig {
   timeout?: number;            // Time limit for one client.api request in ms (default: 30000).
-                               // A token refresh always has 2 minutes. client.oauth and
-                               // client.webhooks have no time limit.
+                               // Token requests always have 2 minutes, and client.webhooks
+                               // and revokeToken always have 30 seconds.
 }
 
 interface RetryConfig {

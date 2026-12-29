@@ -11,6 +11,11 @@ import type {
   OAuthTokenResponse,
 } from "../types";
 import { validateOAuthConfig } from "../utils";
+import {
+  DEFAULT_TIMEOUT,
+  TOKEN_TIMEOUT,
+  fetchWithTimeout,
+} from "../utils/request";
 
 const STRAVA_AUTH_URL = "https://www.strava.com/oauth/authorize";
 const STRAVA_TOKEN_URL = "https://www.strava.com/oauth/token";
@@ -60,18 +65,22 @@ export class StravaOAuth {
    * @throws Error if token exchange fails
    */
   async exchangeCode(code: string): Promise<OAuthTokenResponse> {
-    const response = await fetch(STRAVA_TOKEN_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
+    const response = await fetchWithTimeout(
+      STRAVA_TOKEN_URL,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          client_id: this.config.clientId,
+          client_secret: this.config.clientSecret,
+          code,
+          grant_type: "authorization_code",
+        }),
       },
-      body: JSON.stringify({
-        client_id: this.config.clientId,
-        client_secret: this.config.clientSecret,
-        code,
-        grant_type: "authorization_code",
-      }),
-    });
+      TOKEN_TIMEOUT,
+    );
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -95,13 +104,17 @@ export class StravaOAuth {
    * @param accessToken - Access token to revoke
    */
   async revokeToken(accessToken: string): Promise<void> {
-    const response = await fetch("https://www.strava.com/oauth/deauthorize", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
+    const response = await fetchWithTimeout(
+      "https://www.strava.com/oauth/deauthorize",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
       },
-    });
+      DEFAULT_TIMEOUT,
+    );
 
     if (!response.ok) {
       const errorText = await response.text();
