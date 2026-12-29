@@ -2,7 +2,7 @@
 
 This file lists what changes for the users of the package. The version numbers follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a new minor version can change existing behavior.
 
-## Unreleased
+## 0.2.0 (2026-12-29)
 
 ### Changed
 
