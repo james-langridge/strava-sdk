@@ -321,4 +321,71 @@ describe("StravaApi Integration", () => {
       expect(result.wasRefreshed).toBe(true);
     });
   });
+
+  describe("error details", () => {
+    it("keeps the status and the text of a failed request", async () => {
+      vi.mocked(global.fetch).mockResolvedValueOnce(
+        new Response("Upstream is down", { status: 503 }),
+      );
+
+      const request = api.getActivity("1", "token");
+
+      await expect(request).rejects.toMatchObject({
+        name: "StravaApiError",
+        message: "Upstream is down",
+        statusCode: 503,
+        errorCode: "SERVICE_UNAVAILABLE",
+        isRetryable: true,
+      });
+    });
+
+    it("keeps the status of a refused token refresh", async () => {
+      vi.mocked(global.fetch).mockResolvedValueOnce(
+        new Response("invalid refresh token", { status: 400 }),
+      );
+
+      const request = api.refreshAccessToken("old-token");
+
+      await expect(request).rejects.toMatchObject({
+        name: "StravaApiError",
+        message: "Token refresh failed (400): invalid refresh token",
+        statusCode: 400,
+        isRetryable: false,
+      });
+    });
+  });
+
+  describe("time limit", () => {
+    // Like the real fetch, it ends with the reason of the signal.
+    function fetchWithoutAnswer(
+      _input: unknown,
+      options?: RequestInit,
+    ): Promise<Response> {
+      return new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener("abort", () => {
+          reject(options.signal?.reason);
+        });
+      });
+    }
+
+    it.each([
+      ["getActivity", (a: StravaApi) => a.getActivity("1", "token")],
+      ["listAthleteActivities", (a: StravaApi) => a.listAthleteActivities("token")],
+      ["updateActivity", (a: StravaApi) => a.updateActivity("1", "token", {})],
+      ["getAthleteStats", (a: StravaApi) => a.getAthleteStats("1", "token")],
+      ["getActivityStreams", (a: StravaApi) => a.getActivityStreams("1", "token")],
+      ["refreshAccessToken", (a: StravaApi) => a.refreshAccessToken("token")],
+    ])("ends %s if Strava does not answer", async (_name, call) => {
+      vi.mocked(global.fetch).mockImplementation(fetchWithoutAnswer);
+      const impatientApi = new StravaApi({
+        clientId: "test-client-id",
+        clientSecret: "test-secret",
+        timeout: 20,
+      });
+
+      await expect(call(impatientApi)).rejects.toMatchObject({
+        name: "TimeoutError",
+      });
+    });
+  });
 });

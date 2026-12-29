@@ -24,12 +24,15 @@ import { createRateLimiter, classifyError, parseRateLimitHeaders, StravaApiError
 const STRAVA_API_BASE = "https://www.strava.com/api/v3";
 const STRAVA_TOKEN_URL = "https://www.strava.com/oauth/token";
 const TOKEN_REFRESH_BUFFER = 5 * 60 * 1000; // 5 minutes
+const DEFAULT_TIMEOUT = 30 * 1000; // 30 seconds
 
 export interface StravaApiConfig {
   readonly clientId: string;
   readonly clientSecret: string;
   readonly rateLimiting?: RateLimitConfig;
   readonly retry?: RetryConfig;
+  /** How long one request can take, in ms. The default is 30 seconds. */
+  readonly timeout?: number;
   readonly logger?: Logger;
   readonly onApiCall?: (info: ApiCallInfo) => void | Promise<void>;
   readonly onRateLimit?: (info: RateLimitInfo) => void | Promise<void>;
@@ -55,6 +58,17 @@ export class StravaApi {
   }
 
   /**
+   * Sends one request. If Strava does not answer within the time limit, the
+   * promise rejects with a "TimeoutError". The time in the rate limiter queue
+   * does not count.
+   */
+  private request(url: string, options: RequestInit): Promise<Response> {
+    const timeout = this.config.timeout ?? DEFAULT_TIMEOUT;
+    const signal = AbortSignal.timeout(timeout);
+    return fetch(url, { ...options, signal });
+  }
+
+  /**
    * Get activity from Strava
    */
   async getActivity(
@@ -66,7 +80,7 @@ export class StravaApi {
       const startTime = Date.now();
 
       try {
-        const response = await fetch(
+        const response = await this.request(
           `${STRAVA_API_BASE}/activities/${activityId}`,
           {
             headers: {
@@ -129,7 +143,7 @@ export class StravaApi {
       const startTime = Date.now();
 
       try {
-        const response = await fetch(url, {
+        const response = await this.request(url, {
           headers: {
             Authorization: `Bearer ${accessToken}`,
             "Content-Type": "application/json",
@@ -178,7 +192,7 @@ export class StravaApi {
       const startTime = Date.now();
 
       try {
-        const response = await fetch(
+        const response = await this.request(
           `${STRAVA_API_BASE}/athletes/${athleteId}/stats`,
           {
             headers: {
@@ -239,7 +253,7 @@ export class StravaApi {
           key_by_type: "true",
         });
 
-        const response = await fetch(
+        const response = await this.request(
           `${STRAVA_API_BASE}/activities/${activityId}/streams?${params}`,
           {
             headers: {
@@ -299,7 +313,7 @@ export class StravaApi {
       const startTime = Date.now();
 
       try {
-        const response = await fetch(
+        const response = await this.request(
           `${STRAVA_API_BASE}/activities/${activityId}`,
           {
             method: "PUT",
@@ -348,7 +362,7 @@ export class StravaApi {
     this.logger?.debug("Refreshing access token");
 
     try {
-      const response = await fetch(STRAVA_TOKEN_URL, {
+      const response = await this.request(STRAVA_TOKEN_URL, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -363,9 +377,14 @@ export class StravaApi {
 
       if (!response.ok) {
         const errorText = await response.text();
-        throw new Error(
-          `Token refresh failed (${response.status}): ${errorText}`,
+        const error = classifyError(
+          {
+            message: `Token refresh failed (${response.status}): ${errorText}`,
+            statusCode: response.status,
+          },
+          "refreshAccessToken",
         );
+        throw new StravaApiError(error);
       }
 
       const tokenData = (await response.json()) as TokenRefreshResponse;
