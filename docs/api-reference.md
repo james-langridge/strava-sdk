@@ -33,6 +33,7 @@ interface StravaClientConfig {
   defaultScopes?: string[];      // Default OAuth scopes
   rateLimiting?: RateLimitConfig;
   retry?: RetryConfig;
+  httpClient?: HttpClientConfig;
   logger?: Logger;
   webhooks?: {
     verifyToken?: string;
@@ -428,6 +429,10 @@ See [Storage Guide](./storage.md) for implementation examples.
 interface RateLimitConfig {
   maxConcurrent?: number;      // Max concurrent requests (default: 1)
   minTime?: number;            // Min time between requests in ms (default: 6000)
+}
+
+interface HttpClientConfig {
+  timeout?: number;            // Time limit for one API request in ms (default: 30000)
 }
 
 interface RetryConfig {

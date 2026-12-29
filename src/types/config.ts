@@ -52,6 +52,10 @@ export interface Logger {
  * HTTP client configuration
  */
 export interface HttpClientConfig {
+  /**
+   * How long one request to the Strava API can take, in ms. The default is
+   * 30 seconds.
+   */
   readonly timeout?: number;
   readonly headers?: Record<string, string>;
   readonly agent?: any;

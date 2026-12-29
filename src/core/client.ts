@@ -41,6 +41,7 @@ export class StravaClient {
       clientSecret: config.clientSecret,
       rateLimiting: config.rateLimiting,
       retry: config.retry,
+      timeout: config.httpClient?.timeout,
       logger: config.logger,
       onApiCall: config.onApiCall,
       onRateLimit: config.onRateLimit,
